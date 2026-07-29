@@ -1,7 +1,7 @@
 {
-  "name": "personal-ai-assistant-backend",
+  "name": "ai-conversation-agent-backend",
   "version": "1.0.0",
-  "description": "Production-ready backend for a Personal AI Assistant built with Node.js, Express.js, MongoDB, and OpenAI.",
+  "description": "Production-ready conversational AI agent that automatically responds to clients using profile context, conversation history, and OpenAI.",
   "main": "index.js",
   "scripts": {
     "dev": "nodemon src/server.js",
