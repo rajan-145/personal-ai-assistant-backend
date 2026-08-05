@@ -5,6 +5,7 @@ import compression from "compression";
 import cookieParser from "cookie-parser";
 import routes from "./routes/index.js";
 import loggerMiddleware from "./middlewares/logger.middleware.js";
+import errorHandler from "./middlewares/error.middleware.js";
 
 const app = express();
 
@@ -29,5 +30,7 @@ app.get("/api/v1/health", (req, res) => {
     message: "Personal AI Assistant API Running 🚀",
   });
 });
+
+app.use(errorHandler);
 
 export default app;

@@ -1,9 +1,10 @@
-import logger from "../utils/logger.js";
+import loggerService from "../services/logger.service.js";
 
 const errorHandler = (err, req, res, next) => {
   const statusCode = err.statusCode || 500;
 
-  logger.error(req, err, statusCode, 0);
+  const responseTime = Date.now() - (req.startTime || Date.now());
+  loggerService.error(req, err, statusCode, responseTime);
 
   return res.status(statusCode).json({
     success: false,
