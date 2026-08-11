@@ -7,9 +7,6 @@ const ai = new GoogleGenAI({
 
 class GeminiService {
   async generateResponse(systemPrompt, message) {
-    console.log("systemPrompt ==>", systemPrompt);
-    console.log("message ==>", message);
-
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash",
       contents: [
@@ -17,14 +14,12 @@ class GeminiService {
           role: "user",
           parts: [
             {
-              text: `${systemPrompt}\n\nUser: ${message}`,
+              text: `${systemPrompt}\n\nClient: ${message}`,
             },
           ],
         },
       ],
     });
-
-    console.log("response ===>", response);
 
     return response.text;
   }
