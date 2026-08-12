@@ -30,6 +30,16 @@ const userSchema = new mongoose.Schema(
       required: [true, "Password is required"],
       minlength: 6,
     },
+
+    token: {
+      type: String,
+      default: null,
+    },
+
+    createdAt: {
+      type: Number,
+      default: Date.now(),
+    },
   },
   {
     timestamps: true,
