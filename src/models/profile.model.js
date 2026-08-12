@@ -120,6 +120,141 @@ const profileSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+
+    availability: {
+      sunday: {
+        startTime: {
+          type: Number,
+          min: 0,
+          max: 23,
+          default: 9,
+        },
+        endTime: {
+          type: Number,
+          min: 0,
+          max: 23,
+          default: 21,
+        },
+        holiday: {
+          type: Boolean,
+          default: false,
+        },
+      },
+
+      monday: {
+        startTime: {
+          type: Number,
+          min: 0,
+          max: 23,
+          default: 9,
+        },
+        endTime: {
+          type: Number,
+          min: 0,
+          max: 23,
+          default: 21,
+        },
+        holiday: {
+          type: Boolean,
+          default: false,
+        },
+      },
+
+      tuesday: {
+        startTime: {
+          type: Number,
+          min: 0,
+          max: 23,
+          default: 9,
+        },
+        endTime: {
+          type: Number,
+          min: 0,
+          max: 23,
+          default: 21,
+        },
+        holiday: {
+          type: Boolean,
+          default: false,
+        },
+      },
+
+      wednesday: {
+        startTime: {
+          type: Number,
+          min: 0,
+          max: 23,
+          default: 9,
+        },
+        endTime: {
+          type: Number,
+          min: 0,
+          max: 23,
+          default: 21,
+        },
+        holiday: {
+          type: Boolean,
+          default: false,
+        },
+      },
+
+      thursday: {
+        startTime: {
+          type: Number,
+          min: 0,
+          max: 23,
+          default: 9,
+        },
+        endTime: {
+          type: Number,
+          min: 0,
+          max: 23,
+          default: 21,
+        },
+        holiday: {
+          type: Boolean,
+          default: false,
+        },
+      },
+
+      friday: {
+        startTime: {
+          type: Number,
+          min: 0,
+          max: 23,
+          default: 9,
+        },
+        endTime: {
+          type: Number,
+          min: 0,
+          max: 23,
+          default: 21,
+        },
+        holiday: {
+          type: Boolean,
+          default: false,
+        },
+      },
+
+      saturday: {
+        startTime: {
+          type: Number,
+          min: 0,
+          max: 23,
+          default: 9,
+        },
+        endTime: {
+          type: Number,
+          min: 0,
+          max: 23,
+          default: 21,
+        },
+        holiday: {
+          type: Boolean,
+          default: false,
+        },
+      },
+    },
   },
   {
     timestamps: true,

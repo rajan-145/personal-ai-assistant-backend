@@ -11,13 +11,21 @@ import { AI_NUMBER, CHAT_DIRECTION } from "../constants/chat.constants.js";
 class ChatService {
   async sendMessage(user, payload) {
     const { message } = payload;
+    const mainUserId = user._id;
 
     if (!message?.trim()) {
       throw new ApiError(400, "Message is required");
     }
 
     /*
-     * 1. Load owner profile
+     * 1. Save user message
+     */
+    await this.saveMessage(
+      this.buildIncomingMessage(user.phoneNumber, message, mainUserId),
+    );
+
+    /*
+     * 2. Load owner profile
      */
     const profile = await Profile.findOne().lean();
 
@@ -26,18 +34,19 @@ class ChatService {
     }
 
     /*
-     * 2. Load previous conversation history
+     * 3. Load previous conversation history
      *
      * Current message is intentionally NOT saved yet.
      * This prevents the current message from being duplicated
      * inside the AI context.
      */
-    const conversationHistory = await this.getConversationHistory(
-      user.phoneNumber,
-    );
+
+    const conversationHistory = await this.getConversationHistory(mainUserId);
+
+    console.log("conversationHistory ==>", conversationHistory);
 
     /*
-     * 3. Build complete AI prompt
+     * 4. Build complete AI prompt
      *
      * Profile + previous 50 messages + current message
      */
@@ -47,10 +56,8 @@ class ChatService {
       currentMessage: message,
     });
 
-    console.log("systemPrompt ===>", systemPrompt);
-
     /*
-     * 4. Generate AI response
+     * 5. Generate AI response
      */
     const reply = await aiService.generateResponse({
       systemPrompt,
@@ -58,16 +65,11 @@ class ChatService {
     });
 
     /*
-     * 5. Save user message
-     */
-    await this.saveMessage(
-      this.buildIncomingMessage(user.phoneNumber, message),
-    );
-
-    /*
      * 6. Save AI response
      */
-    await this.saveMessage(this.buildOutgoingMessage(user.phoneNumber, reply));
+    await this.saveMessage(
+      this.buildOutgoingMessage(user.phoneNumber, reply, mainUserId),
+    );
 
     /*
      * 7. Return response
@@ -77,19 +79,9 @@ class ChatService {
     };
   }
 
-  async getConversationHistory(phoneNumber) {
+  async getConversationHistory(mainUserId) {
     const messages = await Chat.find({
-      
-      $or: [
-        {
-          fromNumber: phoneNumber,
-          toNumber: AI_NUMBER,
-        },
-        {
-          fromNumber: AI_NUMBER,
-          toNumber: phoneNumber,
-        },
-      ],
+      mainUserId,
     })
       .sort({ createdAt: -1 })
       .limit(50)
@@ -110,21 +102,23 @@ class ChatService {
     return chat;
   }
 
-  buildIncomingMessage(phoneNumber, message) {
+  buildIncomingMessage(phoneNumber, message, mainUserId) {
     return {
       fromNumber: phoneNumber,
       toNumber: AI_NUMBER,
       direction: CHAT_DIRECTION.INCOMING,
       message,
+      mainUserId,
     };
   }
 
-  buildOutgoingMessage(phoneNumber, message) {
+  buildOutgoingMessage(phoneNumber, message, mainUserId) {
     return {
       fromNumber: AI_NUMBER,
       toNumber: phoneNumber,
       direction: CHAT_DIRECTION.OUTGOING,
       message,
+      mainUserId,
     };
   }
 }

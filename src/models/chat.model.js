@@ -2,6 +2,13 @@ import mongoose from "mongoose";
 
 const chatSchema = new mongoose.Schema(
   {
+    mainUserId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: [true, "Main user ID is required"],
+      index: true,
+    },
+
     fromNumber: {
       type: String,
       required: [true, "From number is required"],
@@ -25,17 +32,20 @@ const chatSchema = new mongoose.Schema(
       required: [true, "Message is required"],
       trim: true,
     },
+
+    createdAt: {
+      type: Number,
+      default: Date.now,
+    },
   },
   {
-    timestamps: true,
     versionKey: false,
   },
 );
 
 chatSchema.index({
-  fromNumber: 1,
-  toNumber: 1,
-  createdAt: 1,
+  mainUserId: 1,
+  createdAt: -1,
 });
 
 const Chat = mongoose.model("Chat", chatSchema);
