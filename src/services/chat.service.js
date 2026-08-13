@@ -121,6 +121,16 @@ class ChatService {
       mainUserId,
     };
   }
+
+  async getChatHistory(mainUserId) {
+    const chats = await Chat.find({
+      mainUserId,
+    })
+      .sort({ createdAt: 1 })
+      .lean();
+
+    return chats;
+  }
 }
 
 export default new ChatService();
