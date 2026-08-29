@@ -34,21 +34,19 @@ const appointmentSchema = new mongoose.Schema(
 
     appointmentDate: {
       type: Date,
-      required: [true, "Appointment date is required"],
+      default: function () {
+        return this.startTime ? new Date(this.startTime) : new Date();
+      },
     },
 
     startTime: {
       type: Number,
       required: [true, "Start time is required"],
-      min: 0,
-      max: 23,
     },
 
     endTime: {
       type: Number,
       required: [true, "End time is required"],
-      min: 1,
-      max: 24,
     },
 
     status: {
@@ -71,12 +69,6 @@ const appointmentSchema = new mongoose.Schema(
 
 appointmentSchema.index({
   mainUserId: 1,
-  appointmentDate: 1,
-});
-
-appointmentSchema.index({
-  mainUserId: 1,
-  appointmentDate: 1,
   startTime: 1,
   endTime: 1,
 });

@@ -51,13 +51,14 @@ class ChatService {
        * 3. LOAD CONVERSATION HISTORY
        * ==================================================
        *
-       * Current user message is already saved.
-       *
-       * We remove it before sending history to the AI
-       * because currentMessage is passed separately.
+       * Current user message is already saved in DB.
+       * We slice(0, -1) so conversationHistory only contains
+       * previous turns, while currentMessage is passed separately.
        */
 
-      const conversationHistory = await this.getConversationHistory(mainUserId);
+      const allMessages = await this.getConversationHistory(mainUserId);
+      const conversationHistory =
+        allMessages.length > 0 ? allMessages.slice(0, -1) : [];
 
       /*
        * ==================================================
@@ -69,6 +70,8 @@ class ChatService {
         message,
         conversationHistory,
       });
+
+      console.log("context ==>", context);
 
       let appointmentRequest = null;
       let availableAppointmentSlots = [];
@@ -92,6 +95,8 @@ class ChatService {
           conversationHistory,
         });
 
+        console.log("isConfirmation ==>", isConfirmation);
+
         /*
          * ==================================================
          * 5A. CONFIRMATION FLOW
@@ -101,11 +106,15 @@ class ChatService {
         if (isConfirmation) {
           /*
            * Recover the previously selected appointment
-           * from the conversation.
+           * from the conversation or current confirmation message.
            */
 
-          appointmentRequest =
-            this.getPreviousAppointmentRequest(conversationHistory);
+          appointmentRequest = this.getPreviousAppointmentRequest(
+            conversationHistory,
+            message,
+          );
+
+          console.log("appointmentRequest ===>", appointmentRequest);
 
           if (
             appointmentRequest?.startTime !== null &&
@@ -116,14 +125,10 @@ class ChatService {
              * FINAL AVAILABILITY CHECK
              * --------------------------------------------
              *
-             * We check the exact selected timestamp again.
-             *
-             * This protects against another appointment
-             * being booked after the AI suggested the slot.
+             * Check the exact selected timestamp again.
              */
 
             const selectedStartTime = Number(appointmentRequest.startTime);
-
             const selectedEndTime = selectedStartTime + 60 * 60 * 1000;
 
             const existingAppointment = await this.findConflictingAppointment({
@@ -131,6 +136,8 @@ class ChatService {
               startTime: selectedStartTime,
               endTime: selectedEndTime,
             });
+
+            console.log("existing ==>", existingAppointment);
 
             if (existingAppointment) {
               appointmentResult = {
@@ -189,14 +196,22 @@ class ChatService {
             }
           } else {
             /*
-             * We cannot create an appointment without
-             * knowing the exact selected timestamp.
+             * Could not determine exact timestamp from context.
              */
 
             appointmentResult = {
               success: false,
               reason: "MISSING_APPOINTMENT_TIME",
             };
+
+            availableAppointmentSlots =
+              await appointmentAvailabilityService.getAvailableSlotsForRange({
+                mainUserId,
+                profile,
+                startDate: new Date(),
+                days: 30,
+                limit: 3,
+              });
           }
         }
 
@@ -223,7 +238,6 @@ class ChatService {
             appointmentRequest?.startTime !== undefined
           ) {
             const requestedStartTime = Number(appointmentRequest.startTime);
-
             const requestedEndTime = requestedStartTime + 60 * 60 * 1000;
 
             const conflictingAppointment =
@@ -247,9 +261,7 @@ class ChatService {
               ];
             } else {
               /*
-               * Requested time is unavailable.
-               *
-               * Find nearest alternatives.
+               * Requested time is unavailable. Find alternatives.
                */
 
               availableAppointmentSlots =
@@ -266,13 +278,6 @@ class ChatService {
              * ----------------------------------------------
              * CLIENT ASKED FOR SUGGESTIONS
              * ----------------------------------------------
-             *
-             * Example:
-             *
-             * "When are you available?"
-             * "Suggest some time."
-             *
-             * Search nearest future slots.
              */
 
             availableAppointmentSlots =
@@ -295,15 +300,11 @@ class ChatService {
 
       const systemPrompt = promptBuilder.build({
         profile,
-
         conversationHistory,
-
         currentMessage: message,
-
+        context,
         appointmentRequest,
-
         availableAppointmentSlots,
-
         appointmentResult,
       });
 
@@ -339,7 +340,7 @@ class ChatService {
       };
     } catch (error) {
       console.error("sendMessage ==>", error);
-      throw new Error(error);
+      throw error;
     }
   }
 
@@ -373,39 +374,26 @@ class ChatService {
    * ==================================================
    */
 
-  getPreviousAppointmentRequest(conversationHistory = []) {
+  getPreviousAppointmentRequest(conversationHistory = [], currentMessage = "") {
+    // 1. First check if current message itself contains a date/time
+    if (currentMessage) {
+      try {
+        const directRequest = appointmentRequestService.extractRequest({
+          message: currentMessage,
+          conversationHistory: [],
+        });
+        if (directRequest?.startTime) {
+          return directRequest;
+        }
+      } catch (err) {
+        console.error("Failed to extract date from current message:", err);
+      }
+    }
+
+    // 2. Scan recent conversation history backwards
     for (let i = conversationHistory.length - 1; i >= 0; i--) {
       const conversation = conversationHistory[i];
-
-      if (conversation.direction !== CHAT_DIRECTION.OUTGOING) {
-        continue;
-      }
-
       const message = conversation.message || "";
-
-      /*
-       * Only try to recover appointment information
-       * from assistant messages that are clearly
-       * appointment-related.
-       */
-
-      const appointmentKeywords = [
-        "appointment",
-        "book",
-        "booking",
-        "schedule",
-        "available",
-        "slot",
-        "would you like me to book",
-      ];
-
-      const isAppointmentMessage = appointmentKeywords.some((keyword) =>
-        message.toLowerCase().includes(keyword),
-      );
-
-      if (!isAppointmentMessage) {
-        continue;
-      }
 
       try {
         const request = appointmentRequestService.extractRequest({
@@ -442,7 +430,6 @@ class ChatService {
 
     /*
      * MongoDB returns newest first.
-     *
      * AI receives oldest → newest.
      */
 

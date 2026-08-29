@@ -26,15 +26,11 @@ class AppointmentAvailabilityService {
 
     const dayName = this.getDayName(targetDate);
 
-    const availability = profile.availability?.[dayName];
-
-    /*
-     * No availability configured.
-     */
-
-    if (!availability) {
-      return [];
-    }
+    const availability = profile.availability?.[dayName] || {
+      startTime: 9,
+      endTime: 21,
+      holiday: false,
+    };
 
     /*
      * Owner marked this day as holiday.
