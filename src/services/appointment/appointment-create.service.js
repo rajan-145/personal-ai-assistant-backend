@@ -1,66 +1,113 @@
 import Appointment from "../../models/appointment.model.js";
 
+const ONE_HOUR_MS = 60 * 60 * 1000;
+
 class AppointmentCreateService {
+  /*
+   * ==================================================
+   * CREATE APPOINTMENT
+   * ==================================================
+   *
+   * startTime = Unix timestamp in milliseconds
+   *
+   * endTime is ALWAYS calculated as:
+   *
+   * startTime + 1 hour
+   *
+   * The client/AI does not control endTime.
+   */
+
   async createAppointment({
     mainUserId,
     user,
-    appointmentDate,
     startTime,
-    endTime,
     name = "AI Consultation",
     notes = "",
   }) {
-    if (
-      !mainUserId ||
-      !user ||
-      !appointmentDate ||
-      startTime === null ||
-      startTime === undefined ||
-      endTime === null ||
-      endTime === undefined
-    ) {
+    /*
+     * ================================================
+     * VALIDATE BASIC DATA
+     * ================================================
+     */
+
+    if (!mainUserId || !user || startTime === null || startTime === undefined) {
       return {
         success: false,
         reason: "INVALID_APPOINTMENT_DATA",
       };
     }
 
+    const normalizedStartTime = Number(startTime);
+
+    if (!Number.isFinite(normalizedStartTime)) {
+      return {
+        success: false,
+        reason: "INVALID_START_TIME",
+      };
+    }
+
     /*
-     * Final safety check.
+     * ================================================
+     * CALCULATE END TIME
+     * ================================================
      *
-     * Never create an appointment if the same
-     * slot is already booked.
+     * Every appointment is exactly 1 hour.
+     */
+
+    const normalizedEndTime = normalizedStartTime + ONE_HOUR_MS;
+
+    /*
+     * ================================================
+     * PREVENT PAST APPOINTMENT
+     * ================================================
+     */
+
+    if (normalizedStartTime <= Date.now()) {
+      return {
+        success: false,
+        reason: "APPOINTMENT_TIME_IN_PAST",
+      };
+    }
+
+    /*
+     * ================================================
+     * FINAL DOUBLE-BOOKING CHECK
+     * ================================================
+     *
+     * Existing appointment:
+     *
+     * 09:00 → 10:00
+     *
+     * Requested:
+     *
+     * 09:00 → 10:00
+     *
+     * Conflict.
+     *
+     * Existing:
+     *
+     * 09:00 → 10:00
+     *
+     * Requested:
+     *
+     * 10:00 → 11:00
+     *
+     * No conflict.
      */
 
     const existingAppointment = await Appointment.findOne({
       mainUserId,
 
-      appointmentDate: {
-        $gte: this.getStartOfDay(appointmentDate),
-        $lt: this.getEndOfDay(appointmentDate),
-      },
-
       status: {
-        $ne: "cancelled",
+        $nin: ["cancelled"],
       },
 
-      /*
-       * Overlap check.
-       *
-       * Existing:
-       * 09 - 10
-       *
-       * Requested:
-       * 09 - 10
-       *
-       * => conflict
-       */
       startTime: {
-        $lt: endTime,
+        $lt: normalizedEndTime,
       },
 
       endTime: {
-        $gt: startTime,
+        $gt: normalizedStartTime,
       },
     }).lean();
 
@@ -72,7 +119,9 @@ class AppointmentCreateService {
     }
 
     /*
-     * Create appointment.
+     * ================================================
+     * CREATE APPOINTMENT
+     * ================================================
      */
 
     const appointment = await Appointment.create({
@@ -86,37 +135,26 @@ class AppointmentCreateService {
 
       phoneNumber: user.phoneNumber || "",
 
-      appointmentDate: this.getStartOfDay(appointmentDate),
+      startTime: normalizedStartTime,
 
-      startTime,
-
-      endTime,
+      endTime: normalizedEndTime,
 
       status: "confirmed",
 
       notes,
     });
 
+    /*
+     * ================================================
+     * RETURN SUCCESS
+     * ================================================
+     */
+
     return {
       success: true,
+
       appointment,
     };
-  }
-
-  getStartOfDay(date) {
-    const result = new Date(date);
-
-    result.setHours(0, 0, 0, 0);
-
-    return result;
-  }
-
-  getEndOfDay(date) {
-    const result = new Date(date);
-
-    result.setHours(23, 59, 59, 999);
-
-    return result;
   }
 }
 
