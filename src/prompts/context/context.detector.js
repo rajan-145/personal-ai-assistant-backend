@@ -3,9 +3,14 @@ const detectContext = ({ message = "", conversationHistory = [] }) => {
 
   const appointmentKeywords = [
     "appointment",
+    "appitment",
+    "appoinment",
+    "apointment",
+    "appoint",
     "meeting",
     "schedule",
     "scheduled",
+    "scheduling",
     "book",
     "booking",
     "connect",
@@ -13,6 +18,18 @@ const detectContext = ({ message = "", conversationHistory = [] }) => {
     "meet",
     "available",
     "availability",
+    "consultation",
+    "consult",
+    "slot",
+    "slots",
+    "time",
+    "timing",
+    "timings",
+    "samay",
+    "milna",
+    "mulaqat",
+    "baat",
+    "session",
   ];
 
   const businessKeywords = [

@@ -1,140 +1,272 @@
 import Appointment from "../../models/appointment.model.js";
 
+const SLOT_DURATION_MS = 60 * 60 * 1000; // 1 hour
+
 class AppointmentAvailabilityService {
-  async getAvailableSlots({ mainUserId, profile, date, slotDuration = 1 }) {
+  /*
+   * ==================================================
+   * GET AVAILABLE SLOTS FOR A SPECIFIC DATE
+   * ==================================================
+   */
+
+  async getAvailableSlots({ mainUserId, profile, date }) {
     if (!mainUserId || !profile || !date) {
       return [];
     }
 
-    const requestedDate = this.normalizeDate(date);
+    const targetDate = this.normalizeDate(date);
 
-    if (!requestedDate) {
+    if (!targetDate) {
       return [];
     }
 
-    const dayName = this.getDayName(requestedDate);
+    /*
+     * Get day name.
+     */
 
-    const dayAvailability = profile.availability?.[dayName];
+    const dayName = this.getDayName(targetDate);
 
-    if (!dayAvailability || dayAvailability.holiday === true) {
+    const availability = profile.availability?.[dayName] || {
+      startTime: 9,
+      endTime: 21,
+      holiday: false,
+    };
+
+    /*
+     * Owner marked this day as holiday.
+     */
+
+    if (availability.holiday === true) {
       return [];
     }
 
-    const startTime = dayAvailability.startTime;
-    const endTime = dayAvailability.endTime;
+    const startHour = Number(availability.startTime);
+    const endHour = Number(availability.endTime);
 
     if (
-      typeof startTime !== "number" ||
-      typeof endTime !== "number" ||
-      startTime >= endTime
+      !Number.isFinite(startHour) ||
+      !Number.isFinite(endHour) ||
+      startHour >= endHour
     ) {
       return [];
     }
 
-    const appointments = await this.getAppointmentsForDate({
+    /*
+     * Get existing appointments for this date.
+     */
+
+    const existingAppointments = await this.getExistingAppointmentsForDate(
       mainUserId,
-      date: requestedDate,
-    });
+      targetDate,
+    );
 
-    const availableSlots = [];
+    const slots = [];
 
-    for (
-      let currentTime = startTime;
-      currentTime + slotDuration <= endTime;
-      currentTime += slotDuration
-    ) {
-      const slotStart = currentTime;
-      const slotEnd = currentTime + slotDuration;
+    /*
+     * Generate 1-hour slots.
+     *
+     * Example:
+     *
+     * 09:00 → 10:00
+     * 10:00 → 11:00
+     * 11:00 → 12:00
+     */
+
+    for (let hour = startHour; hour < endHour; hour++) {
+      const startDateTime = new Date(targetDate);
+
+      startDateTime.setHours(hour, 0, 0, 0);
+
+      const startTime = startDateTime.getTime();
+
+      const endTime = startTime + SLOT_DURATION_MS;
+
+      /*
+       * Don't return slots in the past.
+       */
+
+      if (startTime <= Date.now()) {
+        continue;
+      }
+
+      /*
+       * Check appointment overlap.
+       */
 
       const isBooked = this.isSlotBooked({
-        slotStart,
-        slotEnd,
-        appointments,
+        startTime,
+        endTime,
+        existingAppointments,
       });
 
       if (isBooked) {
         continue;
       }
 
-      availableSlots.push({
-        date: this.formatDate(requestedDate),
-        day: dayName,
-        startTime: slotStart,
-        endTime: slotEnd,
-        displayTime: `${this.formatTime(
-          slotStart,
-        )} - ${this.formatTime(slotEnd)}`,
+      slots.push({
+        date: this.formatDate(targetDate),
+
+        startTime,
+
+        endTime,
+
+        startDateTime: startDateTime.toISOString(),
+
+        endDateTime: new Date(endTime).toISOString(),
       });
     }
 
-    return availableSlots;
+    return slots;
   }
+
+  /*
+   * ==================================================
+   * GET NEAREST AVAILABLE SLOTS
+   * ==================================================
+   *
+   * Used when client says:
+   *
+   * "When are you available?"
+   * "Suggest some time."
+   * "Give me some options."
+   *
+   * We search from the nearest future date.
+   */
 
   async getAvailableSlotsForRange({
     mainUserId,
     profile,
     startDate = new Date(),
-    days = 7,
+    days = 30,
     slotDuration = 1,
+    limit = 3,
   }) {
-    const allSlots = [];
-
-    const baseDate = this.normalizeDate(startDate);
-
-    if (!baseDate) {
+    if (!mainUserId || !profile) {
       return [];
     }
 
-    for (let i = 0; i < days; i++) {
-      const date = new Date(baseDate);
+    const results = [];
 
-      date.setDate(baseDate.getDate() + i);
+    const firstDate = this.normalizeDate(startDate);
+
+    if (!firstDate) {
+      return [];
+    }
+
+    /*
+     * Search nearest dates first.
+     *
+     * We don't immediately jump to one week later.
+     */
+
+    for (let day = 0; day < days; day++) {
+      const currentDate = new Date(firstDate);
+
+      currentDate.setDate(firstDate.getDate() + day);
 
       const slots = await this.getAvailableSlots({
         mainUserId,
         profile,
-        date,
-        slotDuration,
+        date: currentDate,
       });
 
-      allSlots.push(...slots);
+      /*
+       * Add nearest slots first.
+       */
+
+      for (const slot of slots) {
+        results.push(slot);
+
+        if (results.length >= limit) {
+          return results;
+        }
+      }
     }
 
-    return allSlots;
+    return results;
   }
 
-  async getAppointmentsForDate({ mainUserId, date }) {
+  /*
+   * ==================================================
+   * GET EXISTING APPOINTMENTS
+   * ==================================================
+   */
+
+  async getExistingAppointmentsForDate(mainUserId, date) {
     const startOfDay = this.getStartOfDay(date);
 
     const endOfDay = this.getEndOfDay(date);
 
-    return await Appointment.find({
+    return Appointment.find({
       mainUserId,
 
-      appointmentDate: {
-        $gte: startOfDay,
-        $lt: endOfDay,
+      status: {
+        $nin: ["cancelled"],
       },
 
-      status: {
-        $ne: "cancelled",
+      startTime: {
+        $lt: endOfDay.getTime(),
+      },
+
+      endTime: {
+        $gt: startOfDay.getTime(),
       },
     })
-      .sort({
+      .select({
         startTime: 1,
+        endTime: 1,
+        status: 1,
       })
       .lean();
   }
 
-  isSlotBooked({ slotStart, slotEnd, appointments }) {
-    return appointments.some((appointment) => {
-      const appointmentStart = appointment.startTime;
+  /*
+   * ==================================================
+   * CHECK SLOT OVERLAP
+   * ==================================================
+   *
+   * Existing:
+   *
+   * 09:00 → 10:00
+   *
+   * Requested:
+   *
+   * 09:00 → 10:00
+   *
+   * Result:
+   *
+   * BOOKED
+   */
 
-      const appointmentEnd = appointment.endTime;
-
-      return appointmentStart < slotEnd && appointmentEnd > slotStart;
+  isSlotBooked({ startTime, endTime, existingAppointments = [] }) {
+    return existingAppointments.some((appointment) => {
+      return startTime < appointment.endTime && endTime > appointment.startTime;
     });
   }
+
+  /*
+   * ==================================================
+   * NORMALIZE DATE
+   * ==================================================
+   */
+
+  normalizeDate(date) {
+    const result = new Date(date);
+
+    if (Number.isNaN(result.getTime())) {
+      return null;
+    }
+
+    result.setHours(0, 0, 0, 0);
+
+    return result;
+  }
+
+  /*
+   * ==================================================
+   * DAY NAME
+   * ==================================================
+   */
 
   getDayName(date) {
     const days = [
@@ -150,17 +282,11 @@ class AppointmentAvailabilityService {
     return days[date.getDay()];
   }
 
-  normalizeDate(date) {
-    const result = new Date(date);
-
-    if (Number.isNaN(result.getTime())) {
-      return null;
-    }
-
-    result.setHours(0, 0, 0, 0);
-
-    return result;
-  }
+  /*
+   * ==================================================
+   * START OF DAY
+   * ==================================================
+   */
 
   getStartOfDay(date) {
     const result = new Date(date);
@@ -170,6 +296,12 @@ class AppointmentAvailabilityService {
     return result;
   }
 
+  /*
+   * ==================================================
+   * END OF DAY
+   * ==================================================
+   */
+
   getEndOfDay(date) {
     const result = new Date(date);
 
@@ -178,16 +310,20 @@ class AppointmentAvailabilityService {
     return result;
   }
 
-  formatDate(date) {
-    return date.toLocaleDateString("en-GB", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    });
-  }
+  /*
+   * ==================================================
+   * FORMAT DATE
+   * ==================================================
+   */
 
-  formatTime(hour) {
-    return `${String(hour).padStart(2, "0")}:00`;
+  formatDate(date) {
+    const year = date.getFullYear();
+
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+
+    const day = String(date.getDate()).padStart(2, "0");
+
+    return `${year}-${month}-${day}`;
   }
 }
 

@@ -1,122 +1,150 @@
 import Appointment from "../../models/appointment.model.js";
 
+const ONE_HOUR_MS = 60 * 60 * 1000;
+
 class AppointmentCreateService {
+  /*
+   * ==================================================
+   * CREATE APPOINTMENT
+   * ==================================================
+   *
+   * startTime = Unix timestamp in milliseconds
+   *
+   * endTime is ALWAYS calculated as:
+   *
+   * startTime + 1 hour
+   *
+   * The client/AI does not control endTime.
+   */
+
   async createAppointment({
     mainUserId,
     user,
-    appointmentDate,
     startTime,
-    endTime,
     name = "AI Consultation",
     notes = "",
   }) {
-    if (
-      !mainUserId ||
-      !user ||
-      !appointmentDate ||
-      startTime === null ||
-      startTime === undefined ||
-      endTime === null ||
-      endTime === undefined
-    ) {
-      return {
-        success: false,
-        reason: "INVALID_APPOINTMENT_DATA",
-      };
-    }
+    try {
+      /*
+       * ================================================
+       * VALIDATE BASIC DATA
+       * ================================================
+       */
 
-    /*
-     * Final safety check.
-     *
-     * Never create an appointment if the same
-     * slot is already booked.
-     */
+      if (!mainUserId || !user || startTime === null || startTime === undefined) {
+        return {
+          success: false,
+          reason: "INVALID_APPOINTMENT_DATA",
+        };
+      }
 
-    const existingAppointment = await Appointment.findOne({
-      mainUserId,
+      const normalizedStartTime = Number(startTime);
 
-      appointmentDate: {
-        $gte: this.getStartOfDay(appointmentDate),
-        $lt: this.getEndOfDay(appointmentDate),
-      },
-
-      status: {
-        $ne: "cancelled",
-      },
+      if (!Number.isFinite(normalizedStartTime)) {
+        return {
+          success: false,
+          reason: "INVALID_START_TIME",
+        };
+      }
 
       /*
-       * Overlap check.
+       * ================================================
+       * CALCULATE END TIME
+       * ================================================
        *
-       * Existing:
-       * 09 - 10
-       *
-       * Requested:
-       * 09 - 10
-       *
-       * => conflict
+       * Every appointment is exactly 1 hour.
        */
-      startTime: {
-        $lt: endTime,
-      },
 
-      endTime: {
-        $gt: startTime,
-      },
-    }).lean();
+      const normalizedEndTime = normalizedStartTime + ONE_HOUR_MS;
 
-    if (existingAppointment) {
+      /*
+       * ================================================
+       * PREVENT PAST APPOINTMENT
+       * ================================================
+       */
+
+      if (normalizedStartTime <= Date.now()) {
+        return {
+          success: false,
+          reason: "APPOINTMENT_TIME_IN_PAST",
+        };
+      }
+
+      /*
+       * ================================================
+       * FINAL DOUBLE-BOOKING CHECK
+       * ================================================
+       */
+
+      const existingAppointment = await Appointment.findOne({
+        mainUserId,
+
+        status: {
+          $nin: ["cancelled"],
+        },
+
+        startTime: {
+          $lt: normalizedEndTime,
+        },
+
+        endTime: {
+          $gt: normalizedStartTime,
+        },
+      }).lean();
+
+      if (existingAppointment) {
+        return {
+          success: false,
+          reason: "SLOT_NO_LONGER_AVAILABLE",
+        };
+      }
+
+      /*
+       * ================================================
+       * CREATE APPOINTMENT
+       * ================================================
+       */
+
+      const appointment = await Appointment.create({
+        mainUserId,
+
+        name,
+
+        clientName: user.name || "Client",
+
+        email: user.email || "",
+
+        phoneNumber: user.phoneNumber || "",
+
+        appointmentDate: new Date(normalizedStartTime),
+
+        startTime: normalizedStartTime,
+
+        endTime: normalizedEndTime,
+
+        status: "confirmed",
+
+        notes,
+      });
+
+      /*
+       * ================================================
+       * RETURN SUCCESS
+       * ================================================
+       */
+
+      return {
+        success: true,
+
+        appointment,
+      };
+    } catch (error) {
+      console.error("createAppointment error ===>", error);
       return {
         success: false,
-        reason: "SLOT_NO_LONGER_AVAILABLE",
+        reason: error.message || "APPOINTMENT_CREATION_FAILED",
       };
     }
-
-    /*
-     * Create appointment.
-     */
-
-    const appointment = await Appointment.create({
-      mainUserId,
-
-      name,
-
-      clientName: user.name || "Client",
-
-      email: user.email || "",
-
-      phoneNumber: user.phoneNumber || "",
-
-      appointmentDate: this.getStartOfDay(appointmentDate),
-
-      startTime,
-
-      endTime,
-
-      status: "confirmed",
-
-      notes,
-    });
-
-    return {
-      success: true,
-      appointment,
-    };
-  }
-
-  getStartOfDay(date) {
-    const result = new Date(date);
-
-    result.setHours(0, 0, 0, 0);
-
-    return result;
-  }
-
-  getEndOfDay(date) {
-    const result = new Date(date);
-
-    result.setHours(23, 59, 59, 999);
-
-    return result;
   }
 }
 

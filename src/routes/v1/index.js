@@ -2,7 +2,7 @@ import { Router } from "express";
 import authRoutes from "./auth.routes.js";
 import chatRoutes from "./chat.routes.js";
 import profileRoutes from "./profile.routes.js";
-import appointmentRoutes from "./auth.routes.js"
+import appointmentRoutes from "./appointment.routes.js";
 
 const router = Router();
 

@@ -1,334 +1,411 @@
 import Chat from "../models/chat.model.js";
 import Profile from "../models/profile.model.js";
+import Appointment from "../models/appointment.model.js";
 
 import ApiError from "../utils/ApiError.js";
 
 import aiService from "./ai/ai.service.js";
-
-import appointmentAvailabilityService from "./appointment/appointment-availability.service.js";
-
-import appointmentRequestService from "./appointment/appointment-request.service.js";
-
-import appointmentConfirmationService from "./appointment/appointment-confirmation.service.js";
-
-import appointmentCreateService from "./appointment/appointment-create.service.js";
-
 import promptBuilder from "../prompts/prompt.builder.js";
 
-import detectContext from "../prompts/context/context.detector.js";
+import appointmentAvailabilityService from "./appointment/appointment-availability.service.js";
+import appointmentCreateService from "./appointment/appointment-create.service.js";
+import appointmentConfirmationService from "./appointment/appointment-confirmation.service.js";
+import appointmentRequestService from "./appointment/appointment-request.service.js";
 
 import { AI_NUMBER, CHAT_DIRECTION } from "../constants/chat.constants.js";
 
 class ChatService {
   async sendMessage(user, payload) {
     const { message } = payload;
-
     const mainUserId = user._id;
 
-    if (!message?.trim()) {
-      throw new ApiError(400, "Message is required");
-    }
-
-    /*
-     * ==========================================
-     * 1. SAVE USER MESSAGE
-     * ==========================================
-     */
-
-    const userMessage = await this.saveMessage(
-      this.buildIncomingMessage(user.phoneNumber, message, mainUserId),
-    );
-
-    /*
-     * ==========================================
-     * 2. LOAD OWNER PROFILE
-     * ==========================================
-     */
-
-    const profile = await Profile.findOne().lean();
-
-    if (!profile) {
-      throw new ApiError(404, "Profile not found");
-    }
-
-    /*
-     * ==========================================
-     * 3. LOAD PREVIOUS HISTORY
-     * ==========================================
-     */
-
-    const conversationHistory = await this.getConversationHistory(
-      mainUserId,
-      userMessage._id,
-    );
-
-    /*
-     * ==========================================
-     * 4. DETECT CONTEXT
-     * ==========================================
-     */
-
-    const context = detectContext({
-      message,
-      conversationHistory,
-    });
-
-    console.log("conversationContext ==> ", context);
-
-    /*
-     * ==========================================
-     * 5. APPOINTMENT REQUEST
-     * ==========================================
-     */
-
-    let appointmentRequest = null;
-
-    if (context.appointment === true) {
-      appointmentRequest = appointmentRequestService.extractRequest({
-        message,
-        conversationHistory,
-      });
-
-      console.log("appointmentRequest ==> ", appointmentRequest);
-    }
-
-    /*
-     * ==========================================
-     * 6. CHECK APPOINTMENT CONFIRMATION
-     * ==========================================
-     */
-
-    let appointmentConfirmation = false;
-
-    if (context.appointment === true) {
-      appointmentConfirmation = appointmentConfirmationService.isConfirmation({
-        message,
-        conversationHistory,
-      });
-
-      console.log("appointmentConfirmation ==> ", appointmentConfirmation);
-    }
-
-    /*
-     * ==========================================
-     * 7. APPOINTMENT AVAILABILITY
-     * ==========================================
-     */
-
-    let availableAppointmentSlots = [];
-
-    /*
-     * If this is a confirmation message,
-     * we will use the appointment information
-     * from the previous conversation.
-     *
-     * Otherwise use the current request.
-     */
-
-    let appointmentToBook = appointmentRequest;
-
-    if (appointmentConfirmation === true && !appointmentToBook?.date) {
-      appointmentToBook =
-        this.getPreviousAppointmentRequest(conversationHistory);
-
-      console.log("previous appointment request ==> ", appointmentToBook);
-    }
-
-    /*
-     * ==========================================
-     * 8. FINAL AVAILABILITY CHECK
-     * ==========================================
-     *
-     * This check happens even when the client
-     * confirms the appointment.
-     *
-     * This prevents double booking.
-     */
-
-    if (context.appointment === true) {
-      if (appointmentToBook?.date) {
-        availableAppointmentSlots =
-          await appointmentAvailabilityService.getAvailableSlots({
-            mainUserId,
-            profile,
-            date: appointmentToBook.date,
-            slotDuration: 1,
-          });
-      } else {
-        /*
-         * Client has asked for suggestions
-         * but has not provided a date.
-         */
-
-        availableAppointmentSlots =
-          await appointmentAvailabilityService.getAvailableSlotsForRange({
-            mainUserId,
-            profile,
-            startDate: new Date(),
-            days: 7,
-            slotDuration: 1,
-          });
-
-        /*
-         * Don't send too many slots to AI.
-         */
-
-        availableAppointmentSlots = availableAppointmentSlots.slice(0, 5);
+    try {
+      if (!message?.trim()) {
+        throw new ApiError(400, "Message is required");
       }
-    }
 
-    /*
-     * ==========================================
-     * 9. CREATE APPOINTMENT AFTER CONFIRMATION
-     * ==========================================
-     */
-
-    let appointmentResult = null;
-
-    if (appointmentConfirmation === true) {
       /*
-       * We need a valid appointment date
-       * and time before creating anything.
+       * ==================================================
+       * 1. SAVE USER MESSAGE
+       * ==================================================
        */
 
-      if (
-        !appointmentToBook?.date ||
-        appointmentToBook.startTime === null ||
-        appointmentToBook.startTime === undefined
-      ) {
-        appointmentResult = {
-          success: false,
-          reason: "APPOINTMENT_DETAILS_MISSING",
-        };
-      } else {
+      await this.saveMessage(
+        this.buildIncomingMessage(user.phoneNumber, message, mainUserId),
+      );
+
+      /*
+       * ==================================================
+       * 2. LOAD OWNER PROFILE
+       * ==================================================
+       */
+
+      const profile = await Profile.findOne().lean();
+
+      if (!profile) {
+        throw new ApiError(404, "Profile not found");
+      }
+
+      /*
+       * ==================================================
+       * 3. LOAD CONVERSATION HISTORY
+       * ==================================================
+       *
+       * Current user message is already saved in DB.
+       * We slice(0, -1) so conversationHistory only contains
+       * previous turns, while currentMessage is passed separately.
+       */
+
+      const allMessages = await this.getConversationHistory(mainUserId);
+      const conversationHistory =
+        allMessages.length > 0 ? allMessages.slice(0, -1) : [];
+
+      /*
+       * ==================================================
+       * 4. DETECT APPOINTMENT CONTEXT
+       * ==================================================
+       */
+
+      const context = appointmentRequestService.detectContext({
+        message,
+        conversationHistory,
+      });
+
+      console.log("context ==>", context);
+
+      let appointmentRequest = null;
+      let availableAppointmentSlots = [];
+      let appointmentResult = null;
+
+      /*
+       * ==================================================
+       * 5. HANDLE APPOINTMENT FLOW
+       * ==================================================
+       */
+
+      if (context?.appointment === true) {
         /*
-         * Check whether the exact requested
-         * slot is still available.
+         * ----------------------------------------------
+         * CHECK IF THIS MESSAGE IS A CONFIRMATION
+         * ----------------------------------------------
          */
 
-        const requestedSlot = availableAppointmentSlots.find(
-          (slot) =>
-            slot.startTime === appointmentToBook.startTime &&
-            slot.endTime === appointmentToBook.endTime,
-        );
+        const isConfirmation = appointmentConfirmationService.isConfirmation({
+          message,
+          conversationHistory,
+        });
 
-        if (!requestedSlot) {
-          appointmentResult = {
-            success: false,
-            reason: "SLOT_NO_LONGER_AVAILABLE",
-          };
-        } else {
+        console.log("isConfirmation ==>", isConfirmation);
+
+        /*
+         * ==================================================
+         * 5A. CONFIRMATION FLOW
+         * ==================================================
+         */
+
+        if (isConfirmation) {
           /*
-           * Final database-level availability
-           * check + creation.
+           * Recover the previously selected appointment
+           * from the conversation or current confirmation message.
            */
 
-          appointmentResult = await appointmentCreateService.createAppointment({
-            mainUserId,
+          appointmentRequest = this.getPreviousAppointmentRequest(
+            conversationHistory,
+            message,
+          );
 
-            user,
+          console.log("appointmentRequest ===>", appointmentRequest);
 
-            appointmentDate: appointmentToBook.date,
+          if (
+            appointmentRequest?.startTime !== null &&
+            appointmentRequest?.startTime !== undefined
+          ) {
+            /*
+             * --------------------------------------------
+             * FINAL AVAILABILITY CHECK
+             * --------------------------------------------
+             *
+             * Check the exact selected timestamp again.
+             */
 
-            startTime: appointmentToBook.startTime,
+            const selectedStartTime = Number(appointmentRequest.startTime);
+            const selectedEndTime = selectedStartTime + 60 * 60 * 1000;
 
-            endTime: appointmentToBook.endTime,
+            const existingAppointment = await this.findConflictingAppointment({
+              mainUserId,
+              startTime: selectedStartTime,
+              endTime: selectedEndTime,
+            });
 
-            name: "AI Consultation",
+            console.log("existing ==>", existingAppointment);
+
+            if (existingAppointment) {
+              appointmentResult = {
+                success: false,
+                reason: "SLOT_NO_LONGER_AVAILABLE",
+              };
+
+              /*
+               * Get fresh nearest suggestions.
+               */
+
+              availableAppointmentSlots =
+                await appointmentAvailabilityService.getAvailableSlotsForRange({
+                  mainUserId,
+                  profile,
+                  startDate: new Date(),
+                  days: 30,
+                  limit: 3,
+                });
+            } else {
+              /*
+               * ------------------------------------------
+               * CREATE APPOINTMENT
+               * ------------------------------------------
+               */
+
+              appointmentResult =
+                await appointmentCreateService.createAppointment({
+                  mainUserId,
+                  user,
+                  startTime: selectedStartTime,
+                  name: appointmentRequest.name || "AI Consultation",
+                  notes: appointmentRequest.notes || "",
+                });
+
+              /*
+               * If creation failed because the slot was
+               * taken between checks, get fresh slots.
+               */
+
+              if (
+                appointmentResult?.success === false &&
+                appointmentResult?.reason === "SLOT_NO_LONGER_AVAILABLE"
+              ) {
+                availableAppointmentSlots =
+                  await appointmentAvailabilityService.getAvailableSlotsForRange(
+                    {
+                      mainUserId,
+                      profile,
+                      startDate: new Date(),
+                      days: 30,
+                      limit: 3,
+                    },
+                  );
+              }
+            }
+          } else {
+            /*
+             * Could not determine exact timestamp from context.
+             */
+
+            appointmentResult = {
+              success: false,
+              reason: "MISSING_APPOINTMENT_TIME",
+            };
+
+            availableAppointmentSlots =
+              await appointmentAvailabilityService.getAvailableSlotsForRange({
+                mainUserId,
+                profile,
+                startDate: new Date(),
+                days: 30,
+                limit: 3,
+              });
+          }
+        }
+
+        /*
+         * ==================================================
+         * 5B. NEW APPOINTMENT REQUEST
+         * ==================================================
+         */
+
+        if (!isConfirmation) {
+          appointmentRequest = appointmentRequestService.extractRequest({
+            message,
+            conversationHistory,
           });
+
+          /*
+           * ----------------------------------------------
+           * SPECIFIC START TIME AVAILABLE
+           * ----------------------------------------------
+           */
+
+          if (
+            appointmentRequest?.startTime !== null &&
+            appointmentRequest?.startTime !== undefined
+          ) {
+            const requestedStartTime = Number(appointmentRequest.startTime);
+            const requestedEndTime = requestedStartTime + 60 * 60 * 1000;
+
+            const conflictingAppointment =
+              await this.findConflictingAppointment({
+                mainUserId,
+                startTime: requestedStartTime,
+                endTime: requestedEndTime,
+              });
+
+            if (!conflictingAppointment) {
+              /*
+               * Return the requested slot as the only
+               * valid available slot.
+               */
+
+              availableAppointmentSlots = [
+                {
+                  startTime: requestedStartTime,
+                  endTime: requestedEndTime,
+                },
+              ];
+            } else {
+              /*
+               * Requested time is unavailable. Find alternatives.
+               */
+
+              availableAppointmentSlots =
+                await appointmentAvailabilityService.getAvailableSlotsForRange({
+                  mainUserId,
+                  profile,
+                  startDate: new Date(requestedStartTime),
+                  days: 30,
+                  limit: 3,
+                });
+            }
+          } else {
+            /*
+             * ----------------------------------------------
+             * CLIENT ASKED FOR SUGGESTIONS
+             * ----------------------------------------------
+             */
+
+            availableAppointmentSlots =
+              await appointmentAvailabilityService.getAvailableSlotsForRange({
+                mainUserId,
+                profile,
+                startDate: new Date(),
+                days: 30,
+                limit: 3,
+              });
+          }
         }
       }
 
-      console.log("appointmentResult ==> ", appointmentResult);
+      /*
+       * ==================================================
+       * 6. BUILD DYNAMIC SYSTEM PROMPT
+       * ==================================================
+       */
+
+      const systemPrompt = promptBuilder.build({
+        profile,
+        conversationHistory,
+        currentMessage: message,
+        context,
+        appointmentRequest,
+        availableAppointmentSlots,
+        appointmentResult,
+      });
+
+      /*
+       * ==================================================
+       * 7. GENERATE AI RESPONSE
+       * ==================================================
+       */
+
+      const reply = await aiService.generateResponse({
+        systemPrompt,
+        message,
+      });
+
+      /*
+       * ==================================================
+       * 8. SAVE AI RESPONSE
+       * ==================================================
+       */
+
+      await this.saveMessage(
+        this.buildOutgoingMessage(user.phoneNumber, reply, mainUserId),
+      );
+
+      /*
+       * ==================================================
+       * 9. RETURN RESPONSE
+       * ==================================================
+       */
+
+      return {
+        reply,
+      };
+    } catch (error) {
+      console.error("sendMessage ==>", error);
+      throw error;
     }
-
-    /*
-     * ==========================================
-     * 10. BUILD DYNAMIC SYSTEM PROMPT
-     * ==========================================
-     */
-
-    const systemPrompt = promptBuilder.build({
-      profile,
-      conversationHistory,
-      currentMessage: message,
-      context,
-      appointmentRequest: appointmentToBook,
-      availableAppointmentSlots,
-      appointmentConfirmation,
-      appointmentResult,
-    });
-
-    console.log("systemPrompt ====> ", systemPrompt);
-
-    /*
-     * ==========================================
-     * 11. GENERATE AI RESPONSE
-     * ==========================================
-     */
-
-    const reply = await aiService.generateResponse({
-      systemPrompt,
-      message,
-    });
-
-    /*
-     * ==========================================
-     * 12. SAVE AI RESPONSE
-     * ==========================================
-     */
-
-    await this.saveMessage(
-      this.buildOutgoingMessage(user.phoneNumber, reply, mainUserId),
-    );
-
-    /*
-     * ==========================================
-     * 13. RETURN RESPONSE
-     * ==========================================
-     */
-
-    return {
-      reply,
-    };
   }
 
   /*
-   * ==========================================
-   * FIND PREVIOUS APPOINTMENT REQUEST
-   * ==========================================
-   *
-   * Used when user says:
-   *
-   * "Yes, book it"
-   *
-   * because the current message itself
-   * contains no date/time.
+   * ==================================================
+   * FIND CONFLICTING APPOINTMENT
+   * ==================================================
    */
 
-  getPreviousAppointmentRequest(conversationHistory) {
+  async findConflictingAppointment({ mainUserId, startTime, endTime }) {
+    return Appointment.findOne({
+      mainUserId,
+
+      status: {
+        $nin: ["cancelled"],
+      },
+
+      startTime: {
+        $lt: endTime,
+      },
+
+      endTime: {
+        $gt: startTime,
+      },
+    }).lean();
+  }
+
+  /*
+   * ==================================================
+   * GET PREVIOUS APPOINTMENT REQUEST
+   * ==================================================
+   */
+
+  getPreviousAppointmentRequest(conversationHistory = [], currentMessage = "") {
+    // 1. First check if current message itself contains a date/time
+    if (currentMessage) {
+      try {
+        const directRequest = appointmentRequestService.extractRequest({
+          message: currentMessage,
+          conversationHistory: [],
+        });
+        if (directRequest?.startTime) {
+          return directRequest;
+        }
+      } catch (err) {
+        console.error("Failed to extract date from current message:", err);
+      }
+    }
+
+    // 2. Scan recent conversation history backwards
     for (let i = conversationHistory.length - 1; i >= 0; i--) {
       const conversation = conversationHistory[i];
+      const message = conversation.message || "";
 
-      /*
-       * Only inspect user messages.
-       */
+      try {
+        const request = appointmentRequestService.extractRequest({
+          message,
+          conversationHistory: [],
+        });
 
-      if (conversation.direction !== CHAT_DIRECTION.INCOMING) {
-        continue;
-      }
-
-      const request = appointmentRequestService.extractRequest({
-        message: conversation.message,
-        conversationHistory: [],
-      });
-
-      if (
-        request?.date &&
-        request?.startTime !== null &&
-        request?.startTime !== undefined
-      ) {
-        return request;
+        if (request?.startTime !== null && request?.startTime !== undefined) {
+          return request;
+        }
+      } catch (error) {
+        console.error("Failed to recover appointment request:", error);
       }
     }
 
@@ -336,18 +413,14 @@ class ChatService {
   }
 
   /*
-   * ==========================================
+   * ==================================================
    * GET CONVERSATION HISTORY
-   * ==========================================
+   * ==================================================
    */
 
-  async getConversationHistory(mainUserId, currentMessageId) {
+  async getConversationHistory(mainUserId) {
     const messages = await Chat.find({
       mainUserId,
-
-      _id: {
-        $ne: currentMessageId,
-      },
     })
       .sort({
         createdAt: -1,
@@ -355,13 +428,18 @@ class ChatService {
       .limit(50)
       .lean();
 
+    /*
+     * MongoDB returns newest first.
+     * AI receives oldest → newest.
+     */
+
     return messages.reverse();
   }
 
   /*
-   * ==========================================
+   * ==================================================
    * SAVE MESSAGE
-   * ==========================================
+   * ==================================================
    */
 
   async saveMessage(chatData) {
@@ -373,9 +451,9 @@ class ChatService {
   }
 
   /*
-   * ==========================================
+   * ==================================================
    * BUILD INCOMING MESSAGE
-   * ==========================================
+   * ==================================================
    */
 
   buildIncomingMessage(phoneNumber, message, mainUserId) {
@@ -393,9 +471,9 @@ class ChatService {
   }
 
   /*
-   * ==========================================
+   * ==================================================
    * BUILD OUTGOING MESSAGE
-   * ==========================================
+   * ==================================================
    */
 
   buildOutgoingMessage(phoneNumber, message, mainUserId) {
@@ -413,9 +491,9 @@ class ChatService {
   }
 
   /*
-   * ==========================================
+   * ==================================================
    * GET COMPLETE CHAT HISTORY
-   * ==========================================
+   * ==================================================
    */
 
   async getChatHistory(mainUserId) {
