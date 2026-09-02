@@ -71,8 +71,6 @@ class ChatService {
         conversationHistory,
       });
 
-      console.log("context ==>", context);
-
       let appointmentRequest = null;
       let availableAppointmentSlots = [];
       let appointmentResult = null;
@@ -95,8 +93,6 @@ class ChatService {
           conversationHistory,
         });
 
-        console.log("isConfirmation ==>", isConfirmation);
-
         /*
          * ==================================================
          * 5A. CONFIRMATION FLOW
@@ -113,8 +109,6 @@ class ChatService {
             conversationHistory,
             message,
           );
-
-          console.log("appointmentRequest ===>", appointmentRequest);
 
           if (
             appointmentRequest?.startTime !== null &&
@@ -136,8 +130,6 @@ class ChatService {
               startTime: selectedStartTime,
               endTime: selectedEndTime,
             });
-
-            console.log("existing ==>", existingAppointment);
 
             if (existingAppointment) {
               appointmentResult = {

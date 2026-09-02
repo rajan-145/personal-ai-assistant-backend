@@ -65,11 +65,9 @@ class SummaryService {
       .replace("{{appointmentInformation}}", appointmentText);
 
     // 5. Generate evaluation using Gemini AI
-    console.log("[SummaryService] Requesting conversation evaluation from Gemini AI...");
     let rawEvaluationText;
     try {
       rawEvaluationText = await aiService.evaluateContent(prompt);
-      console.log("[SummaryService] AI response received successfully.");
     } catch (err) {
       console.error("AI Evaluation failed:", err);
       throw new ApiError(
@@ -181,7 +179,6 @@ class SummaryService {
       },
     );
 
-    console.log(`[SummaryService] Successfully saved summary for user ${mainUserId} (Grade: ${savedSummary.grade}, Score: ${savedSummary.overallScore})`);
     return savedSummary;
   }
 }

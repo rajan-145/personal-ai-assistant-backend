@@ -2,8 +2,6 @@ import SYSTEM_PROMPT from "../../prompts/system.prompt.js";
 
 class PromptBuilder {
   build({ profile, conversationHistory, currentMessage }) {
-    console.log("profile ==>",profile);
-    
     const historyText = this.formatConversationHistory(conversationHistory);
 
     return SYSTEM_PROMPT.replace("{{currentMessage}}", currentMessage)
