@@ -3,6 +3,7 @@ import authRoutes from "./auth.routes.js";
 import chatRoutes from "./chat.routes.js";
 import profileRoutes from "./profile.routes.js";
 import appointmentRoutes from "./appointment.routes.js";
+import summaryRoutes from "./summary.routes.js";
 
 const router = Router();
 
@@ -10,5 +11,6 @@ router.use("/auth", authRoutes);
 router.use("/chat", chatRoutes);
 router.use("/profile", profileRoutes);
 router.use("/appointment", appointmentRoutes);
+router.use("/summary", summaryRoutes);
 
 export default router;

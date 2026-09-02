@@ -23,6 +23,24 @@ class GeminiService {
 
     return response.text;
   }
+
+  async evaluateContent(prompt) {
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: prompt,
+            },
+          ],
+        },
+      ],
+    });
+
+    return response.text;
+  }
 }
 
 export default new GeminiService();

@@ -57,7 +57,7 @@ class AppointmentService {
     const appointment = await Appointment.findOneAndUpdate(
       { _id: appointmentId, mainUserId },
       { $set: updateData },
-      { new: true, runValidators: true },
+      { returnDocument: "after", runValidators: true },
     );
 
     if (!appointment) {
